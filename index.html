@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>帕鲁服务器</title>
+<style>
+  :root { color-scheme: light dark; --accent: #2f7de1; }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; margin: 0; padding: 24px 16px; display: flex; justify-content: center; }
+  main { width: 100%; max-width: 420px; }
+  h1 { font-size: 1.5rem; margin: 0 0 20px; }
+  label { display: block; margin-bottom: 6px; font-size: .95rem; }
+  input { width: 100%; box-sizing: border-box; font-size: 1.1rem; padding: 10px 12px; border: 1px solid #999; border-radius: 8px; }
+  button { font-size: 1.1rem; padding: 12px; border: 0; border-radius: 8px; cursor: pointer; width: 100%; margin-top: 12px; }
+  button.primary { background: var(--accent); color: #fff; }
+  button.secondary { background: transparent; border: 1px solid #999; color: inherit; }
+  button:disabled { opacity: .5; cursor: default; }
+  #card { margin-top: 20px; padding: 16px; border-radius: 12px; background: rgba(127,127,127,.12); display: none; }
+  #state { font-size: 1.2rem; font-weight: 600; }
+  #addr { font-size: 1.5rem; font-family: ui-monospace, Menlo, monospace; margin: 12px 0 0; user-select: all; word-break: break-all; }
+  #hint { margin-top: 8px; font-size: .95rem; line-height: 1.6; }
+  .err { color: #d33; }
+  footer { margin-top: 28px; font-size: .85rem; opacity: .7; line-height: 1.6; }
+</style>
+</head>
+<body>
+<main>
+  <h1>帕鲁服务器</h1>
+
+  <label for="pw">进服密码</label>
+  <input id="pw" type="password" autocomplete="current-password" placeholder="和游戏里进服用的密码一样">
+
+  <button id="start" class="primary">开服</button>
+  <button id="check" class="secondary">查看状态</button>
+
+  <div id="card">
+    <div id="state"></div>
+    <div id="addr"></div>
+    <button id="copy" class="secondary" style="display:none">复制地址</button>
+    <div id="hint"></div>
+  </div>
+
+  <footer>
+    进游戏：加入多人游戏（专用服务器）→ 在最下面输入上面的地址 → 连接 → 输入进服密码。<br>
+    没人在线30分钟后服务器会自动关机，不用手动关。每次开服地址可能会变。
+  </footer>
+</main>
+
+<script>
+const API = "https://palworld-start-ytalgsaapv.cn-beijing.fcapp.run";
+const READY_MIN = 5; // 开机后游戏服务器大约需要的准备时间（分钟）
+
+const $ = (id) => document.getElementById(id);
+const pw = $("pw");
+pw.value = localStorage.getItem("pw") || "";
+let timer = null;
+
+async function call(action) {
+  const res = await fetch(API, {
+    method: "POST",
+    headers: { "Content-Type": "text/plain" },
+    body: JSON.stringify({ action, password: pw.value.trim() }),
+  });
+  let data = {};
+  try { data = await res.json(); } catch (_) {}
+  if (!res.ok) throw Object.assign(new Error(data.error || res.status), { data });
+  return data;
+}
+
+function show(state, addr, hint, isErr) {
+  $("card").style.display = "block";
+  $("state").textContent = state;
+  $("state").className = isErr ? "err" : "";
+  $("addr").textContent = addr || "";
+  $("copy").style.display = addr ? "block" : "none";
+  $("hint").textContent = hint || "";
+}
+
+function render(d) {
+  if (d.status === "Running" && d.ip) {
+    const addr = d.ip + ":8211";
+    const started = d.startTime ? new Date(d.startTime) : null;
+    const mins = started ? (Date.now() - started.getTime()) / 60000 : 99;
+    if (mins < READY_MIN) {
+      const left = Math.max(1, Math.ceil(READY_MIN - mins));
+      show("已开机，游戏服务器准备中", addr, `大约 ${left} 分钟后可以进入（开机后会先自动更新游戏）。`);
+      return true;
+    }
+    show("可以进服了", addr, "");
+    return false;
+  }
+  if (d.status === "Stopped") { show("已关机", "", "点「开服」开机。"); return false; }
+  if (d.status === "Stopping") { show("正在关机", "", "关机完成后才能再开，请稍等一会儿。"); return true; }
+  show("开机中…", "", "通常需要1分钟左右。");
+  return true;
+}
+
+async function run(action) {
+  if (!pw.value.trim()) { show("请先输入进服密码", "", "", true); return; }
+  clearTimeout(timer);
+  $("start").disabled = $("check").disabled = true;
+  try {
+    const d = await call(action);
+    localStorage.setItem("pw", pw.value.trim());
+    if (render(d)) timer = setTimeout(() => run("status"), 5000);
+  } catch (e) {
+    const code = e.data && e.data.error;
+    if (code === "wrong_password") { localStorage.removeItem("pw"); show("密码不对", "", "请确认进服密码。", true); }
+    else if (code === "no_stock") show("现在开不了", "", "阿里云这边暂时没有空余的机器，请过一会儿再试。", true);
+    else show("出错了", "", "请稍后再试。如果一直不行，请联系管理员。", true);
+  } finally {
+    $("start").disabled = $("check").disabled = false;
+  }
+}
+
+$("start").onclick = () => run("start");
+$("check").onclick = () => run("status");
+$("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText($("addr").textContent); $("copy").textContent = "已复制"; }
+  catch (_) { $("copy").textContent = "请长按地址复制"; }
+  setTimeout(() => ($("copy").textContent = "复制地址"), 2000);
+};
+if (pw.value) run("status");
+</script>
+</body>
+</html>
