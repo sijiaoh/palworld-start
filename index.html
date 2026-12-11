@@ -42,18 +42,23 @@
 
   <footer>
     进游戏：加入多人游戏（专用服务器）→ 在最下面输入上面的地址 → 连接 → 输入进服密码。<br>
-    没人在线30分钟后服务器会自动关机，不用手动关。每次开服地址可能会变。
+    开服后30分钟内没人进来，或者大家都下线30分钟后，服务器会自动关机，不用手动关。每次开服地址可能会变。
   </footer>
 </main>
 
 <script>
 const API = "https://palworld-start-ytalgsaapv.cn-beijing.fcapp.run";
-const READY_MIN = 5; // 开机后游戏服务器大约需要的准备时间（分钟）
+const READY_SEC = 8 * 60; // 开机后游戏服务器大约需要的准备时间（开机时会先自动更新游戏）
+const KEY = "palworld-start.pw";
 
 const $ = (id) => document.getElementById(id);
 const pw = $("pw");
-pw.value = localStorage.getItem("pw") || "";
+pw.value = localStorage.getItem(KEY) || "";
 let timer = null;
+// 点「开服」后10分钟内看到已关机就自动再开（例如刚好碰上自动关机）；不无限期重开，避免页面一直开着导致服务器关不掉
+let wantStartUntil = 0;
+const wantStart = () => Date.now() < wantStartUntil;
+let failures = 0;        // 轮询时连续的网络错误次数
 
 async function call(action) {
   const res = await fetch(API, {
@@ -76,51 +81,78 @@ function show(state, addr, hint, isErr) {
   $("hint").textContent = hint || "";
 }
 
+// 返回下次刷新的间隔（毫秒），0 表示不再自动刷新
 function render(d) {
   if (d.status === "Running" && d.ip) {
     const addr = d.ip + ":8211";
-    const started = d.startTime ? new Date(d.startTime) : null;
-    const mins = started ? (Date.now() - started.getTime()) / 60000 : 99;
-    if (mins < READY_MIN) {
-      const left = Math.max(1, Math.ceil(READY_MIN - mins));
+    const age = typeof d.ageSec === "number" ? d.ageSec : 0;
+    if (age < READY_SEC) {
+      const left = Math.max(1, Math.ceil((READY_SEC - age) / 60));
       show("已开机，游戏服务器准备中", addr, `大约 ${left} 分钟后可以进入（开机后会先自动更新游戏）。`);
-      return true;
+      return 15000;
     }
-    show("可以进服了", addr, "");
-    return false;
+    show("可以进服了", addr, "连不上的话，再等几分钟后重试。");
+    return 30000;
   }
-  if (d.status === "Stopped") { show("已关机", "", "点「开服」开机。"); return false; }
-  if (d.status === "Stopping") { show("正在关机", "", "关机完成后才能再开，请稍等一会儿。"); return true; }
+  if (d.status === "Stopped") {
+    if (wantStart()) { show("开机中…", "", "通常需要1分钟左右。"); return -1; } // -1：重新发开服
+    show("已关机", "", "点「开服」开机。");
+    return 0;
+  }
+  if (d.status === "Stopping") { show("正在关机", "", wantStart() ? "关机完成后会自动重新开机，请稍等。" : "关机完成后才能再开，请稍等一会儿。"); return 5000; }
   show("开机中…", "", "通常需要1分钟左右。");
-  return true;
+  return 5000;
 }
 
-async function run(action) {
+async function run(action, fromPoll) {
   if (!pw.value.trim()) { show("请先输入进服密码", "", "", true); return; }
   clearTimeout(timer);
-  $("start").disabled = $("check").disabled = true;
+  if (action === "start" && !fromPoll) wantStartUntil = Date.now() + 10 * 60 * 1000;
+  if (!fromPoll) $("start").disabled = $("check").disabled = true;
   try {
     const d = await call(action);
-    localStorage.setItem("pw", pw.value.trim());
-    if (render(d)) timer = setTimeout(() => run("status"), 5000);
+    failures = 0;
+    localStorage.setItem(KEY, pw.value.trim());
+    const next = render(d);
+    if (next === -1) timer = setTimeout(() => run("start", true), 3000);
+    else if (next > 0) timer = setTimeout(() => run("status", true), next);
   } catch (e) {
     const code = e.data && e.data.error;
-    if (code === "wrong_password") { localStorage.removeItem("pw"); show("密码不对", "", "请确认进服密码。", true); }
+    if (code) wantStartUntil = 0;
+    if (code === "wrong_password") { localStorage.removeItem(KEY); show("密码不对", "", "请确认进服密码。", true); }
     else if (code === "no_stock") show("现在开不了", "", "阿里云这边暂时没有空余的机器，请过一会儿再试。", true);
-    else show("出错了", "", "请稍后再试。如果一直不行，请联系管理员。", true);
+    else if (!code && failures < 20) {
+      failures++;
+      show("网络不太稳定，正在重试…", $("addr").textContent, "");
+      timer = setTimeout(() => run(wantStart() ? "start" : "status", true), Math.min(30000, 3000 * failures));
+    } else show("出错了", "", "请稍后再试。如果一直不行，请联系管理员。", true);
   } finally {
     $("start").disabled = $("check").disabled = false;
   }
 }
 
+function copyText(text) {
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+  const ta = document.createElement("textarea");
+  ta.value = text; ta.setAttribute("readonly", ""); ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta); ta.select();
+  const ok = document.execCommand("copy");
+  document.body.removeChild(ta);
+  return ok ? Promise.resolve() : Promise.reject();
+}
+
 $("start").onclick = () => run("start");
 $("check").onclick = () => run("status");
-$("copy").onclick = async () => {
-  try { await navigator.clipboard.writeText($("addr").textContent); $("copy").textContent = "已复制"; }
-  catch (_) { $("copy").textContent = "请长按地址复制"; }
-  setTimeout(() => ($("copy").textContent = "复制地址"), 2000);
+$("copy").onclick = () => {
+  copyText($("addr").textContent)
+    .then(() => ($("copy").textContent = "已复制"))
+    .catch(() => ($("copy").textContent = "请长按地址复制"))
+    .finally(() => setTimeout(() => ($("copy").textContent = "复制地址"), 2000));
 };
-if (pw.value) run("status");
+// 从后台切回、或微信返回缓存的页面时，刷新状态，避免显示旧地址
+document.addEventListener("visibilitychange", () => { if (!document.hidden && pw.value) run(wantStart() ? "start" : "status", true); });
+window.addEventListener("pageshow", (e) => { if (e.persisted && pw.value) run("status", true); });
+if (pw.value) run("status", true);
 </script>
 </body>
 </html>
