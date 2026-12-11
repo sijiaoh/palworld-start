@@ -48,7 +48,7 @@
 
 <script>
 const API = "https://palworld-start-ytalgsaapv.cn-beijing.fcapp.run";
-const READY_SEC = 8 * 60; // 开机后游戏服务器大约需要的准备时间（开机时会先自动更新游戏）
+const READY_SEC = 2 * 60; // 开机后游戏服务器大约需要的准备时间（实测无更新时约1分钟；有游戏更新会更久）
 const KEY = "palworld-start.pw";
 
 const $ = (id) => document.getElementById(id);
@@ -88,10 +88,10 @@ function render(d) {
     const age = typeof d.ageSec === "number" ? d.ageSec : 0;
     if (age < READY_SEC) {
       const left = Math.max(1, Math.ceil((READY_SEC - age) / 60));
-      show("已开机，游戏服务器准备中", addr, `大约 ${left} 分钟后可以进入（开机后会先自动更新游戏）。`);
+      show("已开机，游戏服务器准备中", addr, `大约 ${left} 分钟后可以进入。如果游戏刚出了更新，会再久一点。`);
       return 15000;
     }
-    show("可以进服了", addr, "连不上的话，再等几分钟后重试。");
+    show("可以进服了", addr, "连不上的话，可能是游戏在更新，再等几分钟后重试。");
     return 30000;
   }
   if (d.status === "Stopped") {
