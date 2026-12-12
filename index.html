@@ -68,7 +68,8 @@ async function call(action) {
   });
   let data = {};
   try { data = await res.json(); } catch (_) {}
-  if (!res.ok) throw Object.assign(new Error(data.error || res.status), { data });
+  // 函数自己的错误是 {error: ...}；FC 平台的错误（欠费、限流等）是 {Code: ...}，统一归为 platform
+  if (!res.ok) throw Object.assign(new Error(data.error || data.Code || res.status), { data: { error: data.error || "platform", platformCode: data.Code } });
   return data;
 }
 
@@ -121,6 +122,7 @@ async function run(action, fromPoll) {
     if (code) wantStartUntil = 0;
     if (code === "wrong_password") { localStorage.removeItem(KEY); show("密码不对", "", "请确认进服密码。", true); }
     else if (code === "no_stock") show("现在开不了", "", "阿里云这边暂时没有空余的机器，请过一会儿再试。", true);
+    else if (code === "platform" || code === "internal" || code === "ecs") show("服务暂时不可用", "", "请联系管理员。" + (e.data.platformCode ? `（${e.data.platformCode}）` : ""), true);
     else if (!code && failures < 20) {
       failures++;
       show("网络不太稳定，正在重试…", $("addr").textContent, "");
